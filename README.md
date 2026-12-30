@@ -11,8 +11,9 @@ Claude Code plugin that teaches Claude how to use it. You can also run the CLI b
 
 **1. Get an API token.** Tokens are created on the
 [API tokens page](https://investviews.ai/user/api) of your InvestViews account. A Free account
-gets a one-time trial; Pro gets a monthly allowance. See the
-[API quickstart](https://docs.investviews.ai/quickstart.html) for details.
+gets a one-time trial; Pro gets a monthly allowance. [Quota](https://docs.investviews.ai/quota.html)
+gives the Free trial limits, and the [API quickstart](https://docs.investviews.ai/quickstart.html)
+walks through the first calls.
 
 **2. Install the CLI.**
 
