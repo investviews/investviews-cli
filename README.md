@@ -9,8 +9,9 @@ Claude Code plugin that teaches Claude how to use it. You can also run the CLI b
 
 ## Quick start — ask Claude about property prices
 
-**1. Get an API token.** Tokens are created in your
-[InvestViews account settings](https://investviews.ai/user/account). See the
+**1. Get an API token.** Tokens are created on the
+[API tokens page](https://investviews.ai/user/api) of your InvestViews account. A Free account
+gets a one-time trial; Pro gets a monthly allowance. See the
 [API quickstart](https://docs.investviews.ai/quickstart.html) for details.
 
 **2. Install the CLI.**
@@ -86,7 +87,9 @@ https://mcp.investviews.ai/mcp
 
 Click **Connect**. A sign-in window opens on investviews.ai; sign in and click **Allow**. The agent
 gets its own read-only API token. It is listed in your account under API tokens, and removing it
-there disconnects the agent. The tools need a PRO plan.
+there disconnects the agent. The tools work on a Free and on a Pro account: a Free account spends
+its one-time trial (200 current and 20 history calls, never reset), a Pro account its monthly
+allowance. The CLI and every agent you connect draw on the same allowance of your account.
 
 In Claude Code:
 
