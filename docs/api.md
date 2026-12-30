@@ -126,13 +126,6 @@ carried no quota headers at all — which happens in exactly two cases: nginx an
 
 Every response also carries `X-Request-Id`. Quote it when reporting a 500.
 
-### ⚠️ One drift found on 2026-09-12
-
-The served contract's billing table still marks `GET /stats/history` *"(not yet shipped)"*. It **is**
-shipped: it answers 200 and bills to `X-Quota-Group: history` against a limit of 10,000. The CLI
-follows the live behaviour. This is the reason the page you are reading does not vendor the
-contract.
-
 ## Three paging models, one per endpoint
 
 There is no single pagination scheme. Each is what the endpoint offers.
