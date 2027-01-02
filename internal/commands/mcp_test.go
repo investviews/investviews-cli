@@ -425,6 +425,9 @@ func TestMCPHTTPServesUntilStopped(t *testing.T) {
 		t.Errorf("POST /mcp with no token = %d, want 401", resp.StatusCode)
 	}
 
+	// Shutdown waits 5s for a connection that sent no request yet, and the
+	// client can hold a spare one. Close them first.
+	http.DefaultClient.CloseIdleConnections()
 	if err := stop(); err != nil {
 		t.Errorf("a stopped server returned %v, want nil", err)
 	}
