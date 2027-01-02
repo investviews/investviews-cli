@@ -12,9 +12,10 @@ import (
 //	/geo                    offset   limit ≤ 100 (default 50), page ≤ 10000
 //	/geo/search             none     limit only, default 10, SERVER CLAMPS 50
 //	/geo/{geo_id}/hexes     cursor   limit ≤ 500 (default 500), keyset cursor
+//	/reports                cursor   limit ≤ 100 (default 25), opaque cursor
 //
 // Each endpoint gets its own walker below. There is deliberately no generic
-// one: the three differ in how they end (a short page, never, a null cursor),
+// one: the models differ in how they end (a short page, never, a null cursor),
 // and a walker that guessed would silently stop early on one of them.
 
 // PageMode names how an endpoint pages.
@@ -33,7 +34,7 @@ const (
 	// say so rather than appear to work.
 	PageNone PageMode = "none"
 
-	// PageCursor is opaque keyset paging.
+	// PageCursor is paging by an opaque cursor.
 	//
 	// ⚠️ A cursor is scoped to the EXACT query that issued it. Valencia's
 	// cursor against Barcelona is 400 invalid_cursor. Never carry one across
@@ -73,6 +74,10 @@ const (
 
 	HexesDefaultLimit = 500
 	HexesMaxLimit     = 500
+
+	// From the contract.
+	ReportsDefaultLimit = 25
+	ReportsMaxLimit     = 100
 )
 
 // LookupMinRes and LookupMaxRes bound the H3 resolution /geo/lookup takes for
@@ -270,6 +275,32 @@ func (c *Client) PlaceHexesCollect(ctx context.Context, geoID string, params Hex
 		return nil
 	})
 	return all, last, err
+}
+
+// ReportsAll walks every page of /reports, calling fn once per page. A limit of
+// 0 reads the largest pages.
+func (c *Client) ReportsAll(ctx context.Context, limit int, fn func(*ReportList) error) error {
+	if limit <= 0 || limit > ReportsMaxLimit {
+		limit = ReportsMaxLimit
+	}
+	seen := map[string]bool{}
+	for cursor := ""; ; {
+		page, err := c.Reports(ctx, cursor, limit)
+		if err != nil {
+			return err
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+		if page.NextCursor == nil {
+			return nil
+		}
+		cursor = *page.NextCursor
+		if seen[cursor] {
+			return fmt.Errorf("%w: /reports sent the same cursor twice", ErrPagingStalled)
+		}
+		seen[cursor] = true
+	}
 }
 
 func geoIDs(results []GeoResult) []string {

@@ -32,6 +32,10 @@ const (
 	CodeNotFound                     ErrorCode = "not_found"
 	CodeMalformedRequest             ErrorCode = "malformed_request"
 	CodeInternalError                ErrorCode = "internal_error"
+	CodeReportsNotInPlan             ErrorCode = "reports_not_in_plan"
+	CodeReportLimitReached           ErrorCode = "report_limit_reached"
+	CodeNoDataForArea                ErrorCode = "no_data_for_area"
+	CodeReportsNotAvailable          ErrorCode = "reports_not_available"
 )
 
 // Process exit codes. Task 27 hands these to os.Exit; they are here so the
@@ -68,6 +72,10 @@ var (
 	ErrNotFound                     = sentinel(CodeNotFound)
 	ErrMalformedRequest             = sentinel(CodeMalformedRequest)
 	ErrInternalError                = sentinel(CodeInternalError)
+	ErrReportsNotInPlan             = sentinel(CodeReportsNotInPlan)
+	ErrReportLimitReached           = sentinel(CodeReportLimitReached)
+	ErrNoDataForArea                = sentinel(CodeNoDataForArea)
+	ErrReportsNotAvailable          = sentinel(CodeReportsNotAvailable)
 )
 
 func sentinel(code ErrorCode) *APIError {
@@ -101,7 +109,9 @@ type APIError struct {
 	ResetsAt   string       // quota_exhausted
 	UpgradeURL string       // quota_exhausted
 	Group      string       // rate_limited, app layer only
-	Limit      *int         // rate_limited, app layer only
+	Limit      *int         // rate_limited (app layer) and report_limit_reached
+	Used       *int         // report_limit_reached
+	ResetsOn   string       // report_limit_reached, a date
 	RetryAfter *int         // rate_limited, app layer only, seconds
 
 	// Meta is the response's quota and request headers, empty when the
@@ -152,9 +162,9 @@ func (e *APIError) Is(target error) bool {
 // ExitCode is the process status this error should end the CLI with.
 func (e *APIError) ExitCode() int {
 	switch e.Code {
-	case CodeQuotaExhausted, CodeSubscriptionInactive:
-		// Both are 402: money, not credentials. Sending someone to
-		// re-issue a token that was never the problem wastes their day.
+	case CodeQuotaExhausted, CodeSubscriptionInactive, CodeReportLimitReached:
+		// All money, not credentials. Sending someone to re-issue a token
+		// that was never the problem wastes their day.
 		return ExitQuota
 	case CodeInvalidToken, CodeReadOnlyToken:
 		return ExitAuth
@@ -217,11 +227,30 @@ func (e *APIError) Hint() string {
 			"with --geo-id, which is one row and has no cell budget."
 	case CodeReportsUnavailableForCountry:
 		return "The report pipeline does not serve that country."
+	case CodeReportsNotInPlan:
+		return "This plan does not include market reports. Use investviews stats for price figures."
+	case CodeReportLimitReached:
+		return e.reportLimitHint()
+	case CodeNoDataForArea:
+		return "No listings there, so there is no report to make. Nothing was charged. Try a larger area."
+	case CodeReportsNotAvailable:
+		return "No report can be made for this request. Use investviews stats for price figures."
 	case CodeInternalError:
 		return "A fault on our side. Retry, and quote the request_id if it persists."
 	default:
 		return ""
 	}
+}
+
+func (e *APIError) reportLimitHint() string {
+	hint := "The report limit of this account is used up"
+	if e.Used != nil && e.Limit != nil {
+		hint += fmt.Sprintf(" (%d of %d)", *e.Used, *e.Limit)
+	}
+	if e.ResetsOn != "" {
+		hint += "; it starts again on " + e.ResetsOn
+	}
+	return hint + ". Reports you have stay free to read: investviews report list."
 }
 
 // RateLimitScope says which layer refused the request. BOTH layers send
@@ -252,7 +281,8 @@ type RateLimitError struct {
 
 func (e *RateLimitError) Unwrap() error { return e.APIError }
 
-// QuotaError is a 402 — quota_exhausted or subscription_inactive. Exit 2.
+// QuotaError is a spent allowance: quota_exhausted or subscription_inactive
+// (402), or report_limit_reached (403). Exit 2.
 type QuotaError struct{ *APIError }
 
 func (e *QuotaError) Unwrap() error { return e.APIError }
@@ -303,8 +333,8 @@ func (e *ValidationError) ExitCode() int { return ExitError }
 // return one page.
 var ErrNoPaging = errors.New("this endpoint returns one page and cannot be paged")
 
-// ErrPagingStalled is returned when offset paging stops making progress — the
-// same rows came back for a second page. Reported rather than swallowed: a
+// ErrPagingStalled is returned when paging stops making progress: the same rows
+// came back for a second page, or the same cursor was sent twice. Reported rather than swallowed: a
 // silent break would look like the end of the listing.
 var ErrPagingStalled = errors.New("paging stopped making progress")
 
@@ -390,6 +420,8 @@ func parseError(status int, header http.Header, body []byte, meta Meta) error {
 	apiErr.UpgradeURL = rawString(fields, "upgrade_url")
 	apiErr.Group = rawString(fields, "group")
 	apiErr.Limit = rawInt(fields, "limit")
+	apiErr.Used = rawInt(fields, "used")
+	apiErr.ResetsOn = rawString(fields, "resets_on")
 	apiErr.RetryAfter = rawInt(fields, "retry_after")
 	apiErr.Selectors = rawStrings(fields, "selectors")
 	apiErr.DidYouMean = rawSuggestions(fields, "did_you_mean")
@@ -456,7 +488,7 @@ func classify(apiErr *APIError, header http.Header) error {
 			Wait:     wait,
 			HasRetry: ok,
 		}
-	case CodeQuotaExhausted, CodeSubscriptionInactive:
+	case CodeQuotaExhausted, CodeSubscriptionInactive, CodeReportLimitReached:
 		return &QuotaError{apiErr}
 	case CodeInvalidToken, CodeReadOnlyToken:
 		return &AuthError{apiErr}

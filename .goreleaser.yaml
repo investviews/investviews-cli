@@ -1,6 +1,6 @@
 # Release pipeline for the investviews CLI.
 #
-# Written against goreleaser v2.18.1 and validated with `goreleaser check`.
+# Needs goreleaser v2.19 or later (install_steps); validated with `goreleaser check`.
 # ⚠️ THIS IS A v2 CONFIG. Several v1 keys were renamed (archives[].format →
 # formats, snapshot.name_template → version_template, brews → homebrew_casks),
 # and a v1 config does not parse under v2 at all.
@@ -144,7 +144,10 @@ homebrew_casks:
         # downloaded and Gatekeeper refuses to run it. Removing the attribute at
         # install time is what makes `investviews` runnable straight after
         # `brew install`.
-        install: |
-          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/investviews"]
+        #
+        # This is Homebrew's install steps DSL, not Ruby: a `run` that fails
+        # stops the install unless `must_succeed: false` says otherwise.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/investviews"], must_succeed: false
           end

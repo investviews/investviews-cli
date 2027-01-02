@@ -1,14 +1,14 @@
 // Package api is the typed client for the InvestViews public API
 // (https://docs.investviews.ai).
 //
-// It covers the eleven live endpoints, decodes the one error envelope into
+// It covers the thirteen live endpoints, decodes the one error envelope into
 // typed errors with process exit codes, retries only what is safe to retry,
 // and hides the three different paging models behind per-endpoint helpers.
 //
 // Three things in here exist because getting them wrong produces a client that
 // looks right and returns wrong answers:
 //
-//  1. THREE paging models, one per listing endpoint, and no single --all can
+//  1. THREE paging models for four listing endpoints, and no single --all can
 //     serve them. See paging.go.
 //  2. ancestors: null is not ancestors: []. See Ancestors in types.go.
 //  3. The two 429s both say error: "rate_limited" on purpose. See
@@ -16,6 +16,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -198,7 +199,7 @@ func New(opts Options) (*Client, error) {
 		c.maxBackoff = DefaultMaxBackoff
 	}
 	if c.sleep == nil {
-		c.sleep = sleepContext
+		c.sleep = SleepContext
 	}
 	if c.jitter == nil {
 		c.jitter = defaultJitter
@@ -236,6 +237,9 @@ func (c *Client) HasToken() bool { return c.token != "" }
 type request struct {
 	path  string
 	query url.Values
+	// method is GET when empty. body is the JSON a POST sends.
+	method string
+	body   []byte
 	// anonymous skips the Authorization header. /ping and /openapi.yaml are
 	// unauthenticated on purpose: without that, a client cannot tell "the
 	// service is down" from "my token is wrong".
@@ -243,24 +247,28 @@ type request struct {
 	accept    string
 }
 
-// get sends a GET, retries what is safe to retry, and decodes a 2xx body into
+// send sends one request, retries what is safe to retry, and decodes a 2xx body into
 // out. out may be nil for a caller that only wants the raw bytes.
-func (c *Client) get(ctx context.Context, req request, out any) (Meta, error) {
-	body, meta, err := c.getRaw(ctx, req)
+func (c *Client) send(ctx context.Context, req request, out any) (Meta, error) {
+	body, meta, err := c.sendRaw(ctx, req)
 	if err != nil {
 		return meta, err
 	}
 	if out == nil {
 		return meta, nil
 	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return meta, fmt.Errorf("api: %s answered with a body this client could not read: %w", req.path, err)
-	}
-	return meta, nil
+	return meta, decode(req.path, body, out)
 }
 
-// getRaw is get without the JSON decode.
-func (c *Client) getRaw(ctx context.Context, req request) ([]byte, Meta, error) {
+func decode(path string, body []byte, out any) error {
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("api: %s answered with a body this client could not read: %w", path, err)
+	}
+	return nil
+}
+
+// sendRaw is send without the JSON decode.
+func (c *Client) sendRaw(ctx context.Context, req request) ([]byte, Meta, error) {
 	endpoint, err := c.resolve(req.path, req.query)
 	if err != nil {
 		return nil, Meta{}, err
@@ -276,6 +284,9 @@ func (c *Client) getRaw(ctx context.Context, req request) ([]byte, Meta, error) 
 			return nil, meta, err
 		}
 		if attempt >= c.maxRetries {
+			return nil, meta, err
+		}
+		if !safeToRepeat(req, err) {
 			return nil, meta, err
 		}
 		wait, ok := c.retryDelay(err, attempt)
@@ -299,8 +310,27 @@ func (c *Client) getRaw(ctx context.Context, req request) ([]byte, Meta, error) 
 	}
 }
 
+// safeToRepeat reports whether sending req again cannot do its work twice. A
+// GET has no side effect. A POST is sent again only after a 429, which refused
+// it: after a network error or a 5xx the server may have acted on it already.
+func safeToRepeat(req request, err error) bool {
+	if req.method == "" || req.method == http.MethodGet {
+		return true
+	}
+	var rateErr *RateLimitError
+	return errors.As(err, &rateErr) && rateErr.Status == http.StatusTooManyRequests
+}
+
 func (c *Client) attempt(ctx context.Context, endpoint string, req request, attempt int) ([]byte, Meta, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	method := req.method
+	if method == "" {
+		method = http.MethodGet
+	}
+	var payload io.Reader
+	if req.body != nil {
+		payload = bytes.NewReader(req.body)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
 	if err != nil {
 		return nil, Meta{Attempts: attempt}, fmt.Errorf("api: cannot build the request: %w", err)
 	}
@@ -309,6 +339,9 @@ func (c *Client) attempt(ctx context.Context, endpoint string, req request, atte
 		accept = "application/json"
 	}
 	httpReq.Header.Set("Accept", accept)
+	if req.body != nil {
+		httpReq.Header.Set("Content-Type", "application/json")
+	}
 	httpReq.Header.Set("User-Agent", c.userAgent)
 	if !req.anonymous && c.token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.token)
@@ -333,8 +366,9 @@ func (c *Client) attempt(ctx context.Context, endpoint string, req request, atte
 	return body, meta, nil
 }
 
-// TransportError is a failure that never reached the API — DNS, a refused
-// connection, a truncated read. Retryable: a GET has no side effect to repeat.
+// TransportError is a failure with no readable answer from the API — DNS, a
+// refused or dropped connection, a truncated read. The server may have received
+// the request, so only a GET is sent again; see safeToRepeat.
 type TransportError struct {
 	Endpoint string
 	Err      error
@@ -403,7 +437,8 @@ func defaultJitter(d time.Duration) time.Duration {
 	return d - spread + time.Duration(rand.Int63n(int64(spread)+1))
 }
 
-func sleepContext(ctx context.Context, d time.Duration) error {
+// SleepContext waits for d, or until ctx ends.
+func SleepContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
 	}

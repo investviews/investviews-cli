@@ -58,8 +58,11 @@ meanwhile.
 | `geo browse`, `geo search`, `geo lookup`, `geo hexes` | **free**, uncounted |
 | `coverage`, `usage` | **free**, uncounted |
 | `stats current`, `stats history` | **METERED** |
+| `report create` | **one use of the report limit** — see [The full market report](#the-full-market-report-of-one-area) |
+| `report wait`, `report list`, `report get` | **free** |
 
-Only the two `stats` commands spend quota. Everything else is free **by design** — the API charges
+Only the two `stats` commands spend quota, and only `report create` uses the report limit.
+Everything else is free **by design** — the API charges
 nothing for discovery so that a client looks a place up instead of guessing an id, because a guessed
 id returns a confidently wrong answer.
 
@@ -274,8 +277,30 @@ When the answer compares several places or options, end by offering a report, an
 would contain: the comparison table, the short answer, the trend, what is missing and why. Build
 it from the `stats` calls you already made.
 
-⚠️ This CLI has **no report command**, and the API's report endpoint does **not** produce reports
-yet — requests to it stay pending. Never send the user to it. The report is yours to assemble.
+That report is yours to assemble. It is not the market report of the next section, and it needs no
+use of the report limit.
+
+### The full market report of one area
+
+InvestViews also makes its own market report: one area, homes, the last complete quarter, in EUR and
+in English. It costs more than statistics: **one report is one use of the report limit of the
+account**, which the website shares.
+
+⚠️ **A question about a price, a trend or a comparison goes to `stats`, not to a report.** Use
+`report create` only when the user asks for the full InvestViews market report of one area.
+
+1. Run `investviews report list` first. To read a report that the account has is free:
+   `investviews report get <id>`. A row can name a place by its `geo_id`.
+2. Say that a new report is one use of the report limit, and **get a yes before the call**.
+3. Run `investviews report create --geo-id <id> --wait`. The selectors are those of `stats current`.
+4. `investviews report get <id> --json > report.json` saves the complete report.
+
+- Never call `report create` in a loop, and never for a list of places.
+- The same request again is free until `valid_till`, or until a new quarter starts.
+- A failed report costs nothing. Say why it failed, and ask before you try again.
+- `unknown command "report"` means an old binary: tell the user to upgrade it.
+- On `reports_not_in_plan`, `report_limit_reached` or `read_only_token`: say it, do not retry, and
+  answer with `stats` instead. No plan on sale today includes reports by API.
 
 ### The comparison table
 
@@ -318,7 +343,7 @@ flat. Prevent that:
 |---|---|---|
 | 0 | success, **including an empty result** | use the answer as it is |
 | 1 | any other failure, including a mistake caught before the request was sent | read the message; fix and retry |
-| 2 | money — quota spent, or the subscription is not active | stop. Tell the user. `investviews usage` is free and shows what is left, and the refill date on a renewing plan. A Free trial never refills |
+| 2 | money — quota or report limit spent, or the subscription is not active | stop. Tell the user. `investviews usage` is free and shows what is left, and the refill date on a renewing plan. A Free trial never refills. For `report_limit_reached` the error itself gives the count and the reset date (`usage` does not show them): answer with `stats` |
 | 3 | credentials — no token, bad token, or read-only on a write | tell the user to run `auth login`; do not retry |
 | 4 | **`not_covered`** — nothing is held for that country at all | retrying NEVER works. Pick another market; `investviews coverage` lists them |
 
@@ -349,6 +374,10 @@ A `429` is **never** a quota problem — it is a burst limit. Wait and retry.
 | `usage` | free | what this token has spent and has left |
 | **`stats current --geo-id ID`** | **METERED** | figures for the newest built period |
 | **`stats history --geo-id ID [--from YYYY-MM] [--to YYYY-MM]`** | **METERED** | the same figures, period by period |
+| **`report create --geo-id ID [--wait]`** | **report limit** | ask for the full market report of one area |
+| `report wait <id>` | free | wait until a report is ready |
+| `report list` | free | the reports of the account, newest first |
+| `report get <id>` | free | show one report; `--json` prints all of it |
 
 `--json` on any command prints JSON on stdout and moves the `cost:` line to stderr, so stdout pipes
 into `jq`. Prefer it when you need to read a field rather than show a table.

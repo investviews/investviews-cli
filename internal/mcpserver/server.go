@@ -40,7 +40,7 @@ const Name = "investviews"
 
 // instructions is the text an agent receives with `initialize`: a short form of
 // the rules in skills/investviews/SKILL.md (free before paid, name the
-// statistic, always show price per m², never the API's /reports).
+// statistic, always show price per m², no market report for a price question).
 //
 // ⚠️ IT IS A SECOND COPY OF THE SKILL'S RULES, ON PURPOSE. An agent connected
 // over MCP may never load SKILL.md — Claude Desktop and Cursor have no skill —

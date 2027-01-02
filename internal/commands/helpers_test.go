@@ -2,11 +2,13 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -18,8 +20,9 @@ import (
 // spends no quota.
 
 type recordedRequest struct {
-	Path  string
-	Query string
+	Method string
+	Path   string
+	Query  string
 }
 
 // result is one CLI run: what it printed, what it returned, and every HTTP
@@ -49,10 +52,23 @@ func run(t *testing.T, handler http.HandlerFunc, args ...string) result {
 
 func runWithStdin(t *testing.T, handler http.HandlerFunc, stdin io.Reader, args ...string) result {
 	t.Helper()
+	return runWith(t, handler, runOptions{stdin: stdin}, args...)
+}
+
+// runOptions is what only some tests set: piped input, a context to cancel, and
+// the pause between two polls of a report.
+type runOptions struct {
+	stdin io.Reader
+	ctx   context.Context
+	sleep func(context.Context, time.Duration) error
+}
+
+func runWith(t *testing.T, handler http.HandlerFunc, opts runOptions, args ...string) result {
+	t.Helper()
 
 	res := result{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res.requests = append(res.requests, recordedRequest{Path: r.URL.Path, Query: r.URL.RawQuery})
+		res.requests = append(res.requests, recordedRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery})
 		if handler != nil {
 			handler(w, r)
 		}
@@ -65,19 +81,22 @@ func runWithStdin(t *testing.T, handler http.HandlerFunc, stdin io.Reader, args 
 	}
 
 	root := &cobra.Command{Use: "investviews", SilenceUsage: true, SilenceErrors: true}
-	for _, sub := range All(Deps{NewClient: func() (*api.Client, error) { return client, nil }}) {
+	for _, sub := range All(Deps{NewClient: func() (*api.Client, error) { return client, nil }, Sleep: opts.sleep}) {
 		root.AddCommand(sub)
 	}
 
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	if stdin != nil {
-		root.SetIn(stdin)
+	if opts.stdin != nil {
+		root.SetIn(opts.stdin)
 	}
 	root.SetArgs(args)
 
-	res.err = root.Execute()
+	if opts.ctx == nil {
+		opts.ctx = context.Background()
+	}
+	res.err = root.ExecuteContext(opts.ctx)
 	res.stdout = stdout.String()
 	res.stderr = stderr.String()
 	return res

@@ -255,10 +255,15 @@ either stops to ask permission it does not need, or burns quota it did not have 
 | `mcp` | free to start (the tools it serves may be metered) | serve the API to an AI agent as MCP tools over stdio, or over HTTP with `--http` — see [Use with MCP](#use-with-mcp) |
 | **`stats current`** | **METERED** | figures for the newest built period |
 | **`stats history`** | **METERED** | the same figures, period by period |
+| **`report create`** | **report limit** | ask for the full market report of one area — see [Market reports](#market-reports) |
+| `report wait <id>` | free | wait until a report is ready |
+| `report list` | free | the reports of the account, newest first |
+| `report get <id>` | free | show one report |
 
 Every run prints what it cost, taken from the quota headers the server sent back — a free call and
 a metered one never look alike. Discovery is free on purpose: look a place up rather than guessing
-an id, then spend one metered call once you know it holds data.
+an id, then spend one metered call once you know it holds data. The one exception is `report create`:
+the report limit is not in those headers, so its line comes from the status of the answer.
 
 `--json` prints the response as JSON and moves the cost line to stderr, so stdout pipes into `jq`.
 
@@ -309,13 +314,37 @@ reading it as a failure abandons a place that plainly has children.
 The same holds for figures: `stats current` answering with no rows is a covered place that held
 nothing in that window, not an error and not a zero.
 
+### Market reports
+
+```sh
+investviews report list                           # the reports you have: free to read
+investviews report create --geo-id R344953 --wait # a new report: one use of the report limit
+investviews report get 12                         # a short view
+investviews report get 12 --json > report.json    # the complete report
+```
+
+A report is about homes in one area in the last complete quarter, in EUR and in English. The area is
+a `--geo-id`, a list of `--h3` cells or a circle, as in `stats`.
+
+- **One new report is one use of the report limit of the account.** The website shares that limit.
+- The same request again is free until `valid_till`, or until a new quarter starts. A failed report
+  costs nothing.
+- `report create` needs a read/write token (`iv_live_rw_…`) and a plan that includes reports. No plan
+  on sale today does.
+- The report is built after the request. `--wait`, or `report wait <id>`, waits up to 16 minutes;
+  `--timeout` changes it.
+- For a price, a trend or a comparison use `stats`.
+
+`report wait` exits 0 when the report is ready. It exits 1 when the report failed, the time is over or
+the API stops answering. `report get` and `report create` exit 1 for a failed report too.
+
 ### Exit codes
 
 | code | meaning |
 |---|---|
 | 0 | success, including an empty result |
 | 1 | any other failure, including a usage mistake caught before the request was sent |
-| 2 | money — quota exhausted, or an inactive subscription |
+| 2 | money — quota or report limit exhausted, or an inactive subscription |
 | 3 | credentials — no token, a bad token, or a read-only token on a write endpoint |
 | 4 | we hold no data for that country at all; retrying never succeeds |
 

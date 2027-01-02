@@ -683,3 +683,57 @@ type HistoryResponse struct {
 
 	Meta Meta `json:"-"`
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reports
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The three states of a report.
+const (
+	ReportPending = "pending"
+	ReportReady   = "ready"
+	ReportFailed  = "failed"
+)
+
+// ReportSummary is one report without its sections.
+type ReportSummary struct {
+	ID      int64  `json:"id"`
+	Status  string `json:"status"`
+	Country string `json:"country"`
+	// GeoID is null for a report of cells or of a circle.
+	GeoID       *string `json:"geo_id"`
+	Res         *int    `json:"res"`
+	CreatedAt   string  `json:"created_at"`
+	GeneratedAt *string `json:"generated_at"`
+	// ValidTill ends the free repeat of the same request; a new quarter ends it
+	// earlier. It is not an expiry: the report stays readable.
+	ValidTill    *string `json:"valid_till"`
+	ErrorCode    *string `json:"error_code"`
+	ErrorMessage *string `json:"error_message"`
+	URL          string  `json:"url"`
+	// PollAfterMs is sent only while the status is pending.
+	PollAfterMs int `json:"poll_after_ms,omitempty"`
+}
+
+// Report is POST /reports and GET /reports/{id}.
+type Report struct {
+	ReportSummary
+	// Report holds the sections, null until the status is ready. It stays raw:
+	// the sections are the website's and grow with it.
+	Report json.RawMessage `json:"report"`
+
+	Meta Meta `json:"-"`
+	// Raw is the body as the API sent it.
+	Raw []byte `json:"-"`
+}
+
+// ReportList is GET /reports.
+type ReportList struct {
+	Results []ReportSummary `json:"results"`
+	// NextCursor is null on the last page.
+	NextCursor *string `json:"next_cursor"`
+
+	Meta Meta `json:"-"`
+	// Raw is the body as the API sent it.
+	Raw []byte `json:"-"`
+}

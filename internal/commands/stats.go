@@ -20,7 +20,8 @@ func NewStatsCmd(deps Deps) *cobra.Command {
 
 ⚠️ THESE ARE THE ONLY TWO COMMANDS THAT SPEND QUOTA. Everything under "geo",
 plus "coverage" and "usage", is free and uncounted, so resolve the place first
-and spend a stats call once you know it holds data. Each run prints what it
+and spend a stats call once you know it holds data. ("report create" spends the
+report limit of the account, which is a separate count.) Each run prints what it
 cost, taken from the quota headers the server sent back.
 
 "current" and "history" bill against SEPARATE budgets.`,
@@ -56,8 +57,9 @@ cost, taken from the quota headers the server sent back.
 //
 // Before adding a check here, ask which of the three it is.
 
-// selectorFlags is the territory and the filters, shared by both stats
-// commands so that one selector rule is written once.
+// selectorFlags is the territory and the filters, shared by the stats commands
+// and "report create" so that one selector rule is written once. A report takes
+// the territory alone.
 type selectorFlags struct {
 	geoID    string
 	h3       []string
@@ -78,6 +80,11 @@ type selectorFlags struct {
 }
 
 func (s *selectorFlags) register(cmd *cobra.Command) {
+	s.registerTerritory(cmd)
+	s.registerFilters(cmd)
+}
+
+func (s *selectorFlags) registerTerritory(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringVar(&s.geoID, "geo-id", "",
 		"a place ref (R344953) or a two-letter country code (es) — one parameter, both kinds")
@@ -101,6 +108,19 @@ func (s *selectorFlags) register(cmd *cobra.Command) {
 			"refused alongside --h3 (its cells state their own) and alongside --geo-id "+
 			"(a place is one row from its own boundary, with no cell size to choose)")
 
+	// --radius is accepted as an alias for --radius-km. The API's parameter
+	// is radius_km and the unit belongs in the name, but --radius is the
+	// short form people type; an alias is cheaper than a wrong unit.
+	f.SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == "radius" {
+			return pflag.NormalizedName("radius-km")
+		}
+		return pflag.NormalizedName(name)
+	})
+}
+
+func (s *selectorFlags) registerFilters(cmd *cobra.Command) {
+	f := cmd.Flags()
 	f.StringVar(&s.adType, "ad-type", "",
 		"asset class, e.g. real_estate_residential; see `investviews coverage --help` and /meta/filters")
 	f.StringVar(&s.adSubType, "ad-sub-type", "", "buy (for sale) or rent (to let); the API defaults to buy")
@@ -111,16 +131,6 @@ func (s *selectorFlags) register(cmd *cobra.Command) {
 	f.Float64Var(&s.minPriceUSD, "min-price-usd", 0, "minimum price in USD — always USD, whatever --currency displays")
 	f.Float64Var(&s.maxPriceUSD, "max-price-usd", 0, "maximum price in USD — always USD, whatever --currency displays")
 	f.StringVar(&s.currency, "currency", "", "DISPLAY currency for the figures; it does not change which listings are selected")
-
-	// --radius is accepted as an alias for --radius-km. The API's parameter
-	// is radius_km and the unit belongs in the name, but --radius is the
-	// short form people type; an alias is cheaper than a wrong unit.
-	f.SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-		if name == "radius" {
-			return pflag.NormalizedName("radius-km")
-		}
-		return pflag.NormalizedName(name)
-	})
 }
 
 // params turns the flags into a request, refusing locally anything the API
