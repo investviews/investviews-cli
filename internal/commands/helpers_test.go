@@ -21,8 +21,8 @@ import (
 
 type recordedRequest struct {
 	Method string
-	Path  string
-	Query string
+	Path   string
+	Query  string
 }
 
 // result is one CLI run: what it printed, what it returned, and every HTTP
