@@ -262,7 +262,8 @@ either stops to ask permission it does not need, or burns quota it did not have 
 
 Every run prints what it cost, taken from the quota headers the server sent back — a free call and
 a metered one never look alike. Discovery is free on purpose: look a place up rather than guessing
-an id, then spend one metered call once you know it holds data.
+an id, then spend one metered call once you know it holds data. The one exception is `report create`:
+the report limit is not in those headers, so its line comes from the status of the answer.
 
 `--json` prints the response as JSON and moves the cost line to stderr, so stdout pipes into `jq`.
 
@@ -334,7 +335,8 @@ a `--geo-id`, a list of `--h3` cells or a circle, as in `stats`.
   `--timeout` changes it.
 - For a price, a trend or a comparison use `stats`.
 
-`report wait` exits 0 when the report is ready. It exits 1 when the report failed or the time is over.
+`report wait` exits 0 when the report is ready. It exits 1 when the report failed, the time is over or
+the API stops answering. `report get` and `report create` exit 1 for a failed report too.
 
 ### Exit codes
 

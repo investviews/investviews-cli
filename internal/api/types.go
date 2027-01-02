@@ -705,8 +705,8 @@ type ReportSummary struct {
 	Res         *int    `json:"res"`
 	CreatedAt   string  `json:"created_at"`
 	GeneratedAt *string `json:"generated_at"`
-	// ValidTill ends the free repeat of the same request. It is not an expiry:
-	// the report stays readable.
+	// ValidTill ends the free repeat of the same request; a new quarter ends it
+	// earlier. It is not an expiry: the report stays readable.
 	ValidTill    *string `json:"valid_till"`
 	ErrorCode    *string `json:"error_code"`
 	ErrorMessage *string `json:"error_message"`

@@ -8,7 +8,7 @@
 // Three things in here exist because getting them wrong produces a client that
 // looks right and returns wrong answers:
 //
-//  1. THREE paging models, one per listing endpoint, and no single --all can
+//  1. THREE paging models for four listing endpoints, and no single --all can
 //     serve them. See paging.go.
 //  2. ancestors: null is not ancestors: []. See Ancestors in types.go.
 //  3. The two 429s both say error: "rate_limited" on purpose. See
@@ -199,7 +199,7 @@ func New(opts Options) (*Client, error) {
 		c.maxBackoff = DefaultMaxBackoff
 	}
 	if c.sleep == nil {
-		c.sleep = sleepContext
+		c.sleep = SleepContext
 	}
 	if c.jitter == nil {
 		c.jitter = defaultJitter
@@ -318,7 +318,7 @@ func safeToRepeat(req request, err error) bool {
 		return true
 	}
 	var rateErr *RateLimitError
-	return errors.As(err, &rateErr)
+	return errors.As(err, &rateErr) && rateErr.Status == http.StatusTooManyRequests
 }
 
 func (c *Client) attempt(ctx context.Context, endpoint string, req request, attempt int) ([]byte, Meta, error) {
@@ -366,9 +366,9 @@ func (c *Client) attempt(ctx context.Context, endpoint string, req request, atte
 	return body, meta, nil
 }
 
-// TransportError is a failure that never reached the API — DNS, a refused
-// connection, a truncated read. Retryable for a GET, which has no side effect
-// to repeat; see safeToRepeat.
+// TransportError is a failure with no readable answer from the API — DNS, a
+// refused or dropped connection, a truncated read. The server may have received
+// the request, so only a GET is sent again; see safeToRepeat.
 type TransportError struct {
 	Endpoint string
 	Err      error
@@ -437,7 +437,8 @@ func defaultJitter(d time.Duration) time.Duration {
 	return d - spread + time.Duration(rand.Int63n(int64(spread)+1))
 }
 
-func sleepContext(ctx context.Context, d time.Duration) error {
+// SleepContext waits for d, or until ctx ends.
+func SleepContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
 	}

@@ -3,12 +3,14 @@ package commands
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -57,8 +59,8 @@ func newReportCreateCmd(deps Deps) *cobra.Command {
   investviews report create --lat 39.4623 --lng -0.376 --radius-km 5 --wait
 
 ⚠️ ONE REPORT IS ONE USE OF THE REPORT LIMIT of the account, which the website
-shares. The same request again is free while the report is valid. A failed
-report costs nothing.
+shares. The same request again is free until valid_till, or until a new
+quarter starts. A failed report costs nothing.
 
 It needs a token with write access (iv_live_rw_…) and a plan that includes
 reports. No plan on sale today has them.
@@ -78,6 +80,9 @@ The report is built after the answer. Add --wait, or use "report wait".`,
 		client, err := deps.client()
 		if err != nil {
 			return err
+		}
+		if cmd.Flags().Changed("timeout") && !wait {
+			return &api.ValidationError{Parameter: "timeout", Message: "--timeout is for --wait; add --wait or drop it"}
 		}
 		params, err := sel.params(cmd, cmd.InOrStdin())
 		if err != nil {
@@ -117,8 +122,9 @@ func newReportWaitCmd(deps Deps) *cobra.Command {
 
   investviews report wait 12
 
-Exit 0 when it is ready. Exit 1 when it failed, which costs nothing, or when
---timeout ends first: the report is then still being built.`,
+Exit 0 when it is ready. Exit 1 when it failed, which costs nothing, when
+--timeout ends first, or when the API stops answering. The last two say how to
+go on: the report is still being built.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 	}
@@ -151,7 +157,9 @@ func newReportGetCmd(deps Deps) *cobra.Command {
   investviews report get 12
   investviews report get 12 --json   # the complete report
 
-The text view is short. --json prints the complete report.`,
+The text view is short. --json prints the complete report.
+
+Exit 1 when the report failed. A pending report exits 0.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 	}
@@ -192,7 +200,7 @@ Reading a report you have is free.`,
 	}
 	v := addJSONFlag(cmd)
 	cmd.Flags().StringVar(&cursor, "cursor", "", "the previous page's next_cursor, verbatim")
-	cmd.Flags().IntVar(&limit, "limit", 0, "reports per page, at most 100 (server default 25)")
+	cmd.Flags().IntVar(&limit, "limit", 0, fmt.Sprintf("reports per page, at most %d (server default %d; --all reads the largest pages)", api.ReportsMaxLimit, api.ReportsDefaultLimit))
 	cmd.Flags().BoolVar(&all, "all", false, "read every page, walking the cursor")
 
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -218,41 +226,35 @@ Reading a report you have is free.`,
 // what --json prints: the API's own for one page. Several pages have no single
 // body, so theirs is one list that keeps each row as the API sent it.
 func readReports(ctx context.Context, client *api.Client, cursor string, limit int, all bool) (*api.ReportList, int, []byte, error) {
-	list, err := client.Reports(ctx, cursor, limit)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	if !all || list.NextCursor == nil {
+	if !all {
+		list, err := client.Reports(ctx, cursor, limit)
+		if err != nil {
+			return nil, 0, nil, err
+		}
 		return list, 1, list.Raw, nil
 	}
 
-	var rows []json.RawMessage
 	merged := &api.ReportList{}
-	seen := map[string]bool{}
-	for pages := 1; ; pages++ {
+	var rows []json.RawMessage
+	pages := 0
+	err := client.ReportsAll(ctx, limit, func(list *api.ReportList) error {
 		var page struct {
 			Results []json.RawMessage `json:"results"`
 		}
 		if err := json.Unmarshal(list.Raw, &page); err != nil {
-			return nil, 0, nil, fmt.Errorf("cannot read a page of reports: %w", err)
+			return fmt.Errorf("cannot read a page of reports: %w", err)
 		}
 		rows = append(rows, page.Results...)
 		merged.Results = append(merged.Results, list.Results...)
-		merged.Meta = list.Meta
-
-		if list.NextCursor == nil {
-			body, err := json.Marshal(map[string]any{"results": rows, "next_cursor": nil})
-			return merged, pages, body, err
-		}
-		next := *list.NextCursor
-		if seen[next] {
-			return nil, 0, nil, fmt.Errorf("%w: /reports sent the same cursor twice", api.ErrPagingStalled)
-		}
-		seen[next] = true
-		if list, err = client.Reports(ctx, next, limit); err != nil {
-			return nil, 0, nil, err
-		}
+		merged.Meta, merged.Raw = list.Meta, list.Raw
+		pages++
+		return nil
+	})
+	if err != nil || pages == 1 {
+		return merged, pages, merged.Raw, err
 	}
+	body, err := json.Marshal(map[string]any{"results": rows, "next_cursor": nil})
+	return merged, pages, body, err
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -270,26 +272,31 @@ func addTimeoutFlag(cmd *cobra.Command, timeout *time.Duration) {
 func waitForReport(cmd *cobra.Command, deps Deps, client *api.Client, report *api.Report, timeout time.Duration) (*api.Report, int, error) {
 	sleep := deps.Sleep
 	if sleep == nil {
-		sleep = sleepFor
+		sleep = api.SleepContext
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+	// Ctrl-C ends the wait and not the process, so that --json still prints the
+	// last answer.
+	interrupted, release := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer release()
+	ctx, cancel := context.WithTimeout(interrupted, timeout)
 	defer cancel()
 
 	polls := 0
 	// stopped says why the wait ended early, and how to go on.
 	stopped := func(err error) (*api.Report, int, error) {
-		if cmd.Context().Err() != nil {
-			return report, polls, cmd.Context().Err()
-		}
-		if ctx.Err() != nil || err == context.DeadlineExceeded {
-			return report, polls, fmt.Errorf(
-				"report %d is still being built after %s. Go on with: investviews report wait %d",
-				report.ID, timeout, report.ID)
+		goOn := fmt.Sprintf("To go on: investviews report wait %d", report.ID)
+		switch {
+		case interrupted.Err() != nil:
+			return report, polls, fmt.Errorf("the wait was stopped: %w\n%s", interrupted.Err(), goOn)
+		case ctx.Err() != nil && report.Raw == nil:
+			return report, polls, fmt.Errorf("could not read report %d in %s: %w\n%s", report.ID, timeout, err, goOn)
+		case ctx.Err() != nil:
+			return report, polls, fmt.Errorf("report %d is still being built after %s\n%s", report.ID, timeout, goOn)
 		}
 		if apiErr, ok := api.AsAPIError(err); ok && !apiErr.Retryable() {
 			return report, polls, err // a 404 or a bad token: waiting again cannot help
 		}
-		return report, polls, fmt.Errorf("%w\nTo go on: investviews report wait %d", err, report.ID)
+		return report, polls, fmt.Errorf("%w\n%s", err, goOn)
 	}
 
 	for report.Status == api.ReportPending {
@@ -309,17 +316,6 @@ func waitForReport(cmd *cobra.Command, deps Deps, client *api.Client, report *ap
 		polls++
 	}
 	return report, polls, nil
-}
-
-func sleepFor(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -358,29 +354,38 @@ func finishReport(cmd *cobra.Command, v *view, report *api.Report, cost string, 
 		}
 		return waitErr
 	}
-	if report.Status == api.ReportFailed {
+	switch report.Status {
+	case api.ReportPending, api.ReportReady:
+	default:
 		if v.asJSON {
 			if err := emitReport(cmd, v, report.Raw, cost, nil); err != nil {
 				return err
 			}
 		}
-		return fmt.Errorf("report %d failed [%s]: %s It cost nothing",
-			report.ID, api.DashPtr(report.ErrorCode), api.DashPtr(report.ErrorMessage))
+		return endedError(report)
 	}
 
-	var sections reportView
-	if report.Status == api.ReportReady {
-		if err := json.Unmarshal(report.Report, &sections); err != nil {
-			return errors.Join(errors.New("cannot read the report; use --json to see it"), err)
-		}
+	if v.asJSON {
+		return emitReport(cmd, v, report.Raw, cost, nil)
 	}
-	return emitReport(cmd, v, report.Raw, cost, func(w io.Writer) {
-		if report.Status != api.ReportReady {
-			renderCreated(w, report)
-			return
+	text := func(w io.Writer) { renderCreated(w, report) }
+	if report.Status == api.ReportReady {
+		var sections reportView
+		if err := json.Unmarshal(report.Report, &sections); err != nil {
+			return fmt.Errorf("cannot read the report; use --json to see it: %w", err)
 		}
-		renderReport(w, report, sections)
-	})
+		text = func(w io.Writer) { renderReport(w, report, sections) }
+	}
+	return emitReport(cmd, v, report.Raw, cost, text)
+}
+
+// endedError is the error of a report that is neither pending nor ready.
+func endedError(report *api.Report) error {
+	if report.Status != api.ReportFailed {
+		return fmt.Errorf("report %d has the status %q, which this version does not know", report.ID, report.Status)
+	}
+	return fmt.Errorf("report %d failed [%s]: %s It cost nothing",
+		report.ID, api.DashPtr(report.ErrorCode), api.DashPtr(report.ErrorMessage))
 }
 
 // createCost says what "report create" used. The quota headers cannot: the
@@ -392,7 +397,9 @@ func createCost(report *api.Report) string {
 	case report.Status == api.ReportFailed:
 		return "cost: nothing — a failed report is not charged"
 	default:
-		return "cost: nothing — you had this report already"
+		// The API answers 200 also when another account made the same report,
+		// and that is a use. The answer does not say which.
+		return "cost: nothing if you had this report already; otherwise one use of the report limit"
 	}
 }
 

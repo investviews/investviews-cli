@@ -333,8 +333,8 @@ func (e *ValidationError) ExitCode() int { return ExitError }
 // return one page.
 var ErrNoPaging = errors.New("this endpoint returns one page and cannot be paged")
 
-// ErrPagingStalled is returned when offset paging stops making progress — the
-// same rows came back for a second page. Reported rather than swallowed: a
+// ErrPagingStalled is returned when paging stops making progress: the same rows
+// came back for a second page, or the same cursor was sent twice. Reported rather than swallowed: a
 // silent break would look like the end of the listing.
 var ErrPagingStalled = errors.New("paging stopped making progress")
 

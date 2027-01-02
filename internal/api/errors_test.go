@@ -38,10 +38,14 @@ func TestEveryErrorCodeMapsToATypeAndAnExitCode(t *testing.T) {
 		{CodeNotFound, 404, ErrNotFound, ExitError, isType[*APIError], "*APIError"},
 		{CodeMalformedRequest, 400, ErrMalformedRequest, ExitError, isType[*APIError], "*APIError"},
 		{CodeInternalError, 500, ErrInternalError, ExitError, isType[*APIError], "*APIError"},
+		{CodeReportsNotInPlan, 403, ErrReportsNotInPlan, ExitError, isType[*APIError], "*APIError"},
+		{CodeReportLimitReached, 403, ErrReportLimitReached, ExitQuota, isType[*QuotaError], "*QuotaError"},
+		{CodeNoDataForArea, 422, ErrNoDataForArea, ExitError, isType[*APIError], "*APIError"},
+		{CodeReportsNotAvailable, 422, ErrReportsNotAvailable, ExitError, isType[*APIError], "*APIError"},
 	}
 
-	if len(cases) != 16 {
-		t.Fatalf("the contract declares 16 codes, the table covers %d", len(cases))
+	if len(cases) != 20 {
+		t.Fatalf("the contract declares 20 codes, the table covers %d", len(cases))
 	}
 
 	for _, tc := range cases {

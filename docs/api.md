@@ -99,6 +99,9 @@ The token is checked with `GET /usage` (free) and the verdict is cached for 60 s
 
 So a token revoked in the account keeps working on the hosted server for at most 60 seconds.
 
+The `report` rows, limits and error codes on this page come from the contract (2027-01-02). They were
+not checked against the live API yet.
+
 ### Billing, in the contract's own words
 
 `metadata` is free **by design, not by omission**: billing a client for resolving a place before it
@@ -127,9 +130,13 @@ carried no quota headers at all — which happens in exactly two cases: nginx an
 (Rails never ran), or a paged walk ended before any page came back. The fallback labels itself
 `expected`.
 
+`report create` is the exception: the report limit is not in the quota headers, so its line comes from
+the status of the answer. `202` is a new report and one use. `200` is a report that exists already: it
+is free when this account had it, and one use when it did not.
+
 Every response also carries `X-Request-Id`. Quote it when reporting a 500.
 
-## Three paging models, one per endpoint
+## Three paging models for four listing endpoints
 
 There is no single pagination scheme. Each is what the endpoint offers.
 
@@ -138,7 +145,7 @@ There is no single pagination scheme. Each is what the endpoint offers.
 | `/geo` | `limit` + `page` (offset) | `limit` max 100, default 50 |
 | `/geo/search` | `limit` only — **no page, no cursor** | server clamps at 50 |
 | `/geo/{geo_id}/hexes` | keyset `cursor`, response carries `next_cursor` | `limit` max 500, default 500 |
-| `/reports` | keyset `cursor`, response carries `next_cursor` | `limit` max 100, default 25 |
+| `/reports` | opaque `cursor`, response carries `next_cursor` | `limit` max 100, default 25 |
 
 Three consequences the CLI is built around:
 

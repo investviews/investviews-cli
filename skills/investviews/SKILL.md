@@ -342,7 +342,7 @@ flat. Prevent that:
 |---|---|---|
 | 0 | success, **including an empty result** | use the answer as it is |
 | 1 | any other failure, including a mistake caught before the request was sent | read the message; fix and retry |
-| 2 | money — quota or report limit spent, or the subscription is not active | stop. Tell the user. `investviews usage` is free and shows what is left, and the refill date on a renewing plan. A Free trial never refills |
+| 2 | money — quota or report limit spent, or the subscription is not active | stop. Tell the user. `investviews usage` is free and shows what is left, and the refill date on a renewing plan. A Free trial never refills. For `report_limit_reached` the error itself gives the count and the reset date (`usage` does not show them): answer with `stats` |
 | 3 | credentials — no token, bad token, or read-only on a write | tell the user to run `auth login`; do not retry |
 | 4 | **`not_covered`** — nothing is held for that country at all | retrying NEVER works. Pick another market; `investviews coverage` lists them |
 

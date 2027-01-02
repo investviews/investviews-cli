@@ -101,11 +101,12 @@ func TestReportCreateOfANewReport(t *testing.T) {
 	contains(t, res.stdout, "one use of it")
 }
 
-func TestReportCreateOfAnEarlierReportSaysItCostNothing(t *testing.T) {
+// Another account can have made the same report: then a 200 is a use too.
+func TestReportCreateOfAnExistingReportDoesNotPromiseThatItWasFree(t *testing.T) {
 	res := run(t, answers(200, reportBody("ready")), "report", "create", "--geo-id", "R1")
 	mustSucceed(t, res)
 	contains(t, res.stdout, "Next: investviews report get 12")
-	contains(t, res.stdout, "cost: nothing")
+	contains(t, res.stdout, "cost: nothing if you had this report already; otherwise one use")
 }
 
 func TestReportCreateThatFailedAtOnce(t *testing.T) {
@@ -209,18 +210,77 @@ func TestReportWaitTimeout(t *testing.T) {
 		sleep: func(ctx context.Context, _ time.Duration) error {
 			at, _ := ctx.Deadline()
 			deadline = time.Until(at)
-			return context.DeadlineExceeded
+			<-ctx.Done()
+			return ctx.Err()
 		},
-	}, "report", "wait", "12", "--json")
+	}, "report", "wait", "12", "--json", "--timeout", "300ms")
 
 	mustExit(t, res, api.ExitError)
-	contains(t, res.err.Error(), "still being built after 16m0s")
+	contains(t, res.err.Error(), "still being built after 300ms")
 	contains(t, res.err.Error(), "investviews report wait 12")
-	if deadline < 15*time.Minute || deadline > 16*time.Minute {
-		t.Errorf("deadline in %s, want the 16m default", deadline)
+	if deadline <= 0 || deadline > 300*time.Millisecond {
+		t.Errorf("deadline in %s, want the --timeout", deadline)
 	}
 	if res.stdout != reportBody("pending") {
 		t.Errorf("stdout = %s, want the last answer", res.stdout)
+	}
+}
+
+func TestReportWaitThatReadNothingDoesNotSayThatTheReportIsBeingBuilt(t *testing.T) {
+	res := run(t, answers(200, reportBody("pending")), "report", "wait", "12", "--timeout", "0s")
+	mustExit(t, res, api.ExitError)
+	contains(t, res.err.Error(), "could not read report 12")
+	missing(t, res.err.Error(), "being built")
+}
+
+func TestReportWaitThatTheAPIStopsSaysHowToGoOn(t *testing.T) {
+	var slept pauses
+	// The pause is over the longest that the client waits, so it gives up at once.
+	limited := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "300")
+		answers(429, `{"error":"rate_limited","message":"m","docs_url":"d"}`)(w, r)
+	}
+	res := runWith(t, reportAPI(answers(200, reportBody("pending")), limited), runOptions{sleep: slept.sleep}, "report", "wait", "12")
+	mustExit(t, res, api.ExitError)
+	contains(t, res.err.Error(), "To go on: investviews report wait 12")
+}
+
+func TestReportWaitRefusesAnUnknownStatus(t *testing.T) {
+	res := run(t, answers(200, reportBody("lost")), "report", "wait", "12")
+	mustExit(t, res, api.ExitError)
+	contains(t, res.err.Error(), `"lost"`)
+}
+
+func TestReportDefaultTimeoutOutlastsTheServer(t *testing.T) {
+	// The server ends a lost build after 15 minutes.
+	if defaultReportTimeout <= 15*time.Minute {
+		t.Errorf("default timeout = %s", defaultReportTimeout)
+	}
+}
+
+func TestReportCreateRefusesATimeoutWithoutWait(t *testing.T) {
+	res := run(t, nil, "report", "create", "--geo-id", "R1", "--timeout", "5m")
+	mustExit(t, res, api.ExitError)
+	contains(t, res.err.Error(), "--wait")
+	if res.hits() != 0 {
+		t.Errorf("sent %d requests, want 0", res.hits())
+	}
+}
+
+func TestReportJSONOfAFailedReportKeepsTheBody(t *testing.T) {
+	res := run(t, answers(200, reportBody("failed")), "report", "wait", "12", "--json")
+	mustExit(t, res, api.ExitError)
+	if res.stdout != reportBody("failed") {
+		t.Errorf("stdout = %s, want the body", res.stdout)
+	}
+}
+
+func TestReportJSONDoesNotReadTheSections(t *testing.T) {
+	body := strings.Replace(reportBody("ready"), `"label":"Valencia (city)"`, `"label":{"en":"Valencia"}`, 1)
+	res := run(t, answers(200, body), "report", "get", "12", "--json")
+	mustSucceed(t, res)
+	if res.stdout != body {
+		t.Errorf("stdout = %s, want the body", res.stdout)
 	}
 }
 
@@ -344,12 +404,19 @@ func TestReportList(t *testing.T) {
 		res := run(t, reportAPI(answers(200, listPage(12, `"abc"`)), answers(200, listPage(11, "null"))),
 			"report", "list", "--all", "--json")
 		mustSucceed(t, res)
-		if res.hits() != 2 || res.lastQuery() != "cursor=abc" {
+		if res.hits() != 2 || res.lastQuery() != "cursor=abc&limit=100" {
 			t.Errorf("%d reads, last query %q", res.hits(), res.lastQuery())
 		}
 		contains(t, res.stdout, `"new_field":12`)
 		contains(t, res.stdout, `"new_field":11`)
 		contains(t, res.stdout, `"next_cursor":null`)
+	})
+	t.Run("all as text", func(t *testing.T) {
+		res := run(t, reportAPI(answers(200, listPage(12, `"abc"`)), answers(200, listPage(11, "null"))), "report", "list", "--all")
+		mustSucceed(t, res)
+		contains(t, res.stdout, "\n12 ")
+		contains(t, res.stdout, "\n11 ")
+		missing(t, res.stdout, "More:")
 	})
 	t.Run("all stops on a repeated cursor", func(t *testing.T) {
 		res := run(t, answers(200, listPage(12, `"abc"`)), "report", "list", "--all")
