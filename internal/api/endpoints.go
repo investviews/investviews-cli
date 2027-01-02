@@ -11,7 +11,7 @@ import (
 // Endpoint names one live route.
 type Endpoint string
 
-// The eleven live endpoints.
+// The thirteen live endpoints.
 const (
 	EndpointPing         Endpoint = "/ping"
 	EndpointOpenAPI      Endpoint = "/openapi.yaml"
@@ -24,6 +24,8 @@ const (
 	EndpointUsage        Endpoint = "/usage"
 	EndpointStatsCurrent Endpoint = "/stats/current"
 	EndpointStatsHistory Endpoint = "/stats/history"
+	EndpointReports      Endpoint = "/reports"
+	EndpointReport       Endpoint = "/reports/{id}"
 )
 
 // Endpoints lists every route this client covers, in the contract's order.
@@ -33,6 +35,7 @@ func Endpoints() []Endpoint {
 		EndpointGeo, EndpointGeoSearch, EndpointGeoLookup, EndpointGeoHexes,
 		EndpointCoverage, EndpointMetaFilters, EndpointUsage,
 		EndpointStatsCurrent, EndpointStatsHistory,
+		EndpointReports, EndpointReport,
 	}
 }
 
@@ -65,7 +68,7 @@ func (e Endpoint) Metered() bool {
 // would let a bad credential turn a service outage into a 401.
 func (c *Client) Ping(ctx context.Context) (*PingResponse, error) {
 	var out PingResponse
-	meta, err := c.get(ctx, request{path: string(EndpointPing), anonymous: true}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointPing), anonymous: true}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +79,7 @@ func (c *Client) Ping(ctx context.Context) (*PingResponse, error) {
 // OpenAPI fetches the served contract — the only copy that cannot go stale.
 // Unauthenticated, so the whole surface is discoverable before a token exists.
 func (c *Client) OpenAPI(ctx context.Context) ([]byte, Meta, error) {
-	return c.getRaw(ctx, request{
+	return c.sendRaw(ctx, request{
 		path:      string(EndpointOpenAPI),
 		anonymous: true,
 		accept:    "application/openapi+yaml, application/yaml, text/yaml",
@@ -130,7 +133,7 @@ func (c *Client) GeoBrowse(ctx context.Context, params GeoParams) (*GeoResponse,
 		}
 	}
 	var out GeoResponse
-	meta, err := c.get(ctx, request{path: string(EndpointGeo), query: params.values()}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointGeo), query: params.values()}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +175,7 @@ func (c *Client) GeoSearch(ctx context.Context, params SearchParams) (*SearchRes
 		}
 	}
 	var out SearchResponse
-	meta, err := c.get(ctx, request{path: string(EndpointGeoSearch), query: params.values()}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointGeoSearch), query: params.values()}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +237,7 @@ func (c *Client) GeoLookup(ctx context.Context, params LookupParams) (*Point, er
 	}
 
 	var out Point
-	meta, err := c.get(ctx, request{path: string(EndpointGeoLookup), query: v}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointGeoLookup), query: v}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +277,7 @@ func (c *Client) PlaceHexes(ctx context.Context, geoID string, params HexesParam
 
 	var out HexPage
 	path := "/geo/" + url.PathEscape(geoID) + "/hexes"
-	meta, err := c.get(ctx, request{path: path, query: v}, &out)
+	meta, err := c.send(ctx, request{path: path, query: v}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +304,7 @@ func (c *Client) Coverage(ctx context.Context, params CoverageParams) (*Coverage
 	setString(v, "country", params.Country)
 
 	var out CoverageResponse
-	meta, err := c.get(ctx, request{path: string(EndpointCoverage), query: v}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointCoverage), query: v}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +315,7 @@ func (c *Client) Coverage(ctx context.Context, params CoverageParams) (*Coverage
 // MetaFilters is every value the filter parameters accept. Free.
 func (c *Client) MetaFilters(ctx context.Context) (*FiltersResponse, error) {
 	var out FiltersResponse
-	meta, err := c.get(ctx, request{path: string(EndpointMetaFilters)}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointMetaFilters)}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +329,7 @@ func (c *Client) MetaFilters(ctx context.Context) (*FiltersResponse, error) {
 // so these are the numbers to trust right after a burst.
 func (c *Client) Usage(ctx context.Context) (*UsageResponse, error) {
 	var out UsageResponse
-	meta, err := c.get(ctx, request{path: string(EndpointUsage)}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointUsage)}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +489,7 @@ func (c *Client) StatsCurrent(ctx context.Context, params StatsParams) (*Current
 		return nil, err
 	}
 	var out CurrentStats
-	meta, err := c.get(ctx, request{path: string(EndpointStatsCurrent), query: params.values()}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointStatsCurrent), query: params.values()}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +523,7 @@ func (c *Client) StatsHistory(ctx context.Context, params HistoryParams) (*Histo
 	setString(v, "to", params.To)
 
 	var out HistoryResponse
-	meta, err := c.get(ctx, request{path: string(EndpointStatsHistory), query: v}, &out)
+	meta, err := c.send(ctx, request{path: string(EndpointStatsHistory), query: v}, &out)
 	if err != nil {
 		return nil, err
 	}

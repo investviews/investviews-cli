@@ -131,8 +131,8 @@ func TestEndpointGroupsMatchTheContract(t *testing.T) {
 			t.Errorf("%s Group() = %q, want metadata", e, e.Group())
 		}
 	}
-	if len(Endpoints()) != 11 {
-		t.Errorf("Endpoints() covers %d routes, want the 11 live ones", len(Endpoints()))
+	if len(Endpoints()) != 13 {
+		t.Errorf("Endpoints() covers %d routes, want the 13 live ones", len(Endpoints()))
 	}
 }
 
