@@ -27,12 +27,14 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -49,6 +51,10 @@ type Deps struct {
 	// MCP mode (`investviews mcp --http`) reads it: there every request
 	// brings its own token, and the operator's saved one must never be used.
 	APIURL func() string
+
+	// Sleep is the pause between two polls of a report, nil for a real one.
+	// Tests replace it, so that none of them waits.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 func (d Deps) client() (*api.Client, error) {
@@ -78,6 +84,7 @@ func All(deps Deps) []*cobra.Command {
 	return []*cobra.Command{
 		NewGeoCmd(deps),
 		NewStatsCmd(deps),
+		NewReportCmd(deps),
 		NewUsageCmd(deps),
 		NewCoverageCmd(deps),
 		NewMCPCmd(deps),
