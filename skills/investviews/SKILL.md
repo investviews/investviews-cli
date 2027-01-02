@@ -298,6 +298,7 @@ account**, which the website shares.
 - Never call `report create` in a loop, and never for a list of places.
 - The same request again is free until `valid_till`, or until a new quarter starts.
 - A failed report costs nothing. Say why it failed, and ask before you try again.
+- `unknown command "report"` means an old binary: tell the user to upgrade it.
 - On `reports_not_in_plan`, `report_limit_reached` or `read_only_token`: say it, do not retry, and
   answer with `stats` instead. No plan on sale today includes reports by API.
 
