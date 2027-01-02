@@ -76,9 +76,10 @@ func TestInitializeCarriesInstructions(t *testing.T) {
 		"Free tools first",           // free before paid
 		"find_place",                 // resolve the place with a free tool
 		"market_stats",               // the paid call it leads to
-		"/reports",                   // never the API's report endpoint
-		"Never call it",
-		`"~"`, // mark estimates
+		"There is no tool for it",    // the market report is not made here
+		"one use of the report limit",
+		"needs no report", // a price question goes to the statistics
+		`"~"`,             // mark estimates
 	} {
 		if !strings.Contains(got, rule) {
 			t.Errorf("instructions do not contain %q", rule)

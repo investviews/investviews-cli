@@ -31,6 +31,9 @@ Everything below was derived from that served document and checked against the l
 | `usage` | `GET /usage` | `metadata` | no |
 | `stats current` | `GET /stats/current` | `current` | **yes** |
 | `stats history` | `GET /stats/history` | `history` | **yes** |
+| `report create` | `POST /reports` | `reports` | no — one use of the report limit |
+| `report wait`, `report get` | `GET /reports/{id}` | `metadata` | no |
+| `report list` | `GET /reports` | `metadata` | no |
 
 `GET /meta/filters` (`metadata`, free) has no CLI command; only the MCP `filters` tool calls it.
 
@@ -109,7 +112,7 @@ Measured live 2026-09-12, on a read-only token:
 |---|---|---|
 | `current` | 100,000 | 300 |
 | `history` | 10,000 | 60 |
-| `reports` | — (charged per artifact) | 5 |
+| `reports` | — (one report is one use of the report limit) | 5 |
 | `metadata` | uncounted | 120 |
 
 The cycle limits come from the plan on the token and differ per account; read them from
@@ -135,6 +138,7 @@ There is no single pagination scheme. Each is what the endpoint offers.
 | `/geo` | `limit` + `page` (offset) | `limit` max 100, default 50 |
 | `/geo/search` | `limit` only — **no page, no cursor** | server clamps at 50 |
 | `/geo/{geo_id}/hexes` | keyset `cursor`, response carries `next_cursor` | `limit` max 500, default 500 |
+| `/reports` | keyset `cursor`, response carries `next_cursor` | `limit` max 100, default 25 |
 
 Three consequences the CLI is built around:
 
@@ -186,6 +190,10 @@ are forward compatibility, not an error.
 | `resolution_not_in_plan` | 403 | the H3 resolution is finer than the plan allows | 1 |
 | `too_many_hexes` | 422 | the territory exceeds the per-request cell budget | 1 |
 | `reports_unavailable_for_country` | 422 | the report pipeline does not serve that country | 1 |
+| `reports_not_in_plan` | 403 | the plan does not include reports by API | 1 |
+| `report_limit_reached` | 403 | no use of the report limit is left; `limit`, `used`, `resets_on` | 2 |
+| `no_data_for_area` | 422 | the area has no listings, so there is no report | 1 |
+| `reports_not_available` | 422 | no report can be made by API; not returned now | 1 |
 | `missing_parameter` | 400 | a required parameter was not sent | 1 |
 | `invalid_parameter` | 400 | a parameter was sent but its value is unusable | 1 |
 | `invalid_cursor` | 400 | the cursor was not issued for this query | 1 |

@@ -56,8 +56,11 @@ none, else pick another place. A null date means nothing in the window the API s
   what they want back (chat answer, comparison table, or report), and the reader's language.
 - A specific question needs no questions: answer it with the core columns.
 - When you compare places, offer a comparison table or a report, and build it from the tool results
-  you already have. There is no report tool, and the API's /reports endpoint does not produce
-  reports. Never call it and never send the user to it.
+  you already have.
+- InvestViews also makes its own full market report of one area. There is no tool for it here. Name
+  it only when the user asks for it: they make it on the website, or with `investviews report create`
+  if their plan includes reports by API. It costs one use of the report limit of the account. A
+  question about a price, a trend or a comparison needs no report: answer it with the tools above.
 
 ## Errors
 
